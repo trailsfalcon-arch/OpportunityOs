@@ -1,0 +1,996 @@
+// ─── OpportunityOS — Prisma Schema ───────────────────────────────────────────
+// Database: PostgreSQL 16 + pgvector
+// ORM: Prisma 5
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  // Extensions are installed out-of-band by scripts/db-setup.sh (via psql), not
+  // managed by Prisma — a datasource `extensions` list makes `prisma db push`
+  // try to CREATE them itself and fail on naming (uuid-ossp vs uuid_ossp). The
+  // schema needs none at push time (gen_random_uuid() is core in PG13+).
+  // For pgvector-backed semantic search later: install pgvector, add
+  // `previewFeatures = ["postgresqlExtensions"]` + `extensions = [pgvector(map: "vector")]`,
+  // then uncomment the `embedding` columns below.
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  USER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum OAuthProvider {
+  GOOGLE
+  GITHUB
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  FREELANCE
+  INTERNSHIP
+  TEMPORARY
+}
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ON_SITE
+}
+
+enum ExperienceLevel {
+  ENTRY
+  JUNIOR
+  MID
+  SENIOR
+  LEAD
+  PRINCIPAL
+  EXECUTIVE
+}
+
+enum ApplicationStatus {
+  BOOKMARKED
+  APPLIED
+  PHONE_SCREEN
+  TECHNICAL
+  INTERVIEW
+  OFFER
+  REJECTED
+  WITHDRAWN
+  ACCEPTED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL_SENT
+  NEGOTIATING
+  WON
+  LOST
+  ARCHIVED
+}
+
+enum FreelanceStatus {
+  DISCOVERED
+  PROPOSAL_DRAFTED
+  PROPOSAL_SENT
+  UNDER_REVIEW
+  AWARDED
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum AIAgentType {
+  RESUME_AGENT
+  ATS_AGENT
+  JOB_MATCHING_AGENT
+  FREELANCE_MATCHING_AGENT
+  PROPOSAL_WRITER
+  COVER_LETTER_WRITER
+  COMPANY_RESEARCH_AGENT
+  WEBSITE_AUDIT_AGENT
+  OUTREACH_DRAFTING_AGENT
+  CAREER_COACH
+  JOB_SOURCING_AGENT
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  EXPORT
+  IMPERSONATE
+}
+
+// ─── Core User Domain ─────────────────────────────────────────────────────────
+
+model User {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email             String     @unique
+  emailVerified     DateTime?
+  passwordHash      String?
+  role              UserRole   @default(USER)
+  status            UserStatus @default(PENDING_VERIFICATION)
+  tenantId          String?    @db.Uuid
+  lastLoginAt       DateTime?
+  loginCount        Int        @default(0)
+  failedLoginCount  Int        @default(0)
+  lockedUntil       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  deletedAt         DateTime?
+
+  // Relations
+  tenant            Tenant?          @relation(fields: [tenantId], references: [id])
+  profile           UserProfile?
+  oauthAccounts     OAuthAccount[]
+  refreshTokens     RefreshToken[]
+  emailVerifications EmailVerification[]
+  passwordResets    PasswordReset[]
+  resumes           Resume[]
+  applications      Application[]
+  freelanceProposals FreelanceProposal[]
+  leads             Lead[]
+  crmContacts       CrmContact[]
+  tasks             Task[]
+  notes             Note[]
+  aiSessions        AISession[]
+  aiMemories        AIMemory[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  promptTemplates   PromptTemplate[]
+  featureFlags      UserFeatureFlag[]
+  aiProviders       AiProviderConfig[]
+  integrations      Integration[]
+
+  @@index([email])
+  @@index([tenantId])
+  @@index([role])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model JobSource {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider     String // greenhouse | lever | ashby | adzuna | remotive
+  label        String
+  token        String? // board token / company slug / adzuna app_id / search query
+  secretEnc    String? // encrypted secret (e.g. adzuna app_key)
+  config       Json      @default("{}") // { country, what, query, ... }
+  isActive     Boolean   @default(true)
+  lastSyncedAt DateTime?
+  lastCount    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("job_sources")
+}
+
+model AiProviderConfig {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  label     String
+  provider  String // preset id: openai | nvidia | ollama | groq | openrouter | together | custom
+  baseUrl   String? // null → OpenAI default endpoint
+  apiKeyEnc String? // AES-encrypted key; null for keyless providers (e.g. local Ollama)
+  model     String
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("ai_provider_configs")
+}
+
+model Tenant {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  slug        String   @unique
+  domain      String?  @unique
+  plan        String   @default("free")
+  isActive    Boolean  @default(true)
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+
+  @@map("tenants")
+}
+
+model OAuthAccount {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String        @db.Uuid
+  provider     OAuthProvider
+  providerId   String
+  accessToken  String?
+  refreshToken String?
+  expiresAt    DateTime?
+  profile      Json          @default("{}")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+model RefreshToken {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  family    String   @db.Uuid
+  isRevoked Boolean  @default(false)
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([family])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model EmailVerification {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_resets")
+}
+
+// ─── User Profile Domain ──────────────────────────────────────────────────────
+
+model UserProfile {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String   @unique @db.Uuid
+  firstName           String
+  lastName            String
+  headline            String?
+  bio                 String?
+  avatarUrl           String?
+  phone               String?
+  website             String?
+  linkedinUrl         String?
+  githubUrl           String?
+  twitterUrl          String?
+  location            String?
+  timezone            String?
+  desiredSalaryMin    Int?
+  desiredSalaryMax    Int?
+  salaryCurrency      String?  @default("USD")
+  preferredLocations  String[] @default([])
+  preferredWorkModes  WorkMode[] @default([])
+  preferredEmploymentTypes EmploymentType[] @default([])
+  openToWork          Boolean  @default(false)
+  isPublic            Boolean  @default(false)
+  suggestedRoles      String[] @default([])
+  targetRoles         Json?    @default("[]")
+  profileStrength     Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  experiences         WorkExperience[]
+  education           Education[]
+  skills              UserSkill[]
+  certifications      Certification[]
+  languages           UserLanguage[]
+  portfolioItems      PortfolioItem[]
+
+  @@index([userId])
+  @@map("user_profiles")
+}
+
+model WorkExperience {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId     String    @db.Uuid
+  company       String
+  title         String
+  location      String?
+  workMode      WorkMode?
+  startDate     DateTime
+  endDate       DateTime?
+  isCurrent     Boolean   @default(false)
+  description   String?
+  achievements  String[]  @default([])
+  skills        String[]  @default([])
+  sortOrder     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  profile       UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("work_experiences")
+}
+
+model Education {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId   String    @db.Uuid
+  institution String
+  degree      String?
+  fieldOfStudy String?
+  startDate   DateTime
+  endDate     DateTime?
+  isCurrent   Boolean   @default(false)
+  grade       String?
+  description String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  profile     UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("education")
+}
+
+model UserSkill {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId   String   @db.Uuid
+  name        String
+  category    String?
+  proficiency Int      @default(3) // 1-5
+  yearsExp    Float?
+  isVerified  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  profile     UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, name])
+  @@index([profileId])
+  @@map("user_skills")
+}
+
+model Certification {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId      String    @db.Uuid
+  name           String
+  issuer         String
+  issueDate      DateTime?
+  expiryDate     DateTime?
+  credentialId   String?
+  credentialUrl  String?
+  sortOrder      Int       @default(0)
+  createdAt      DateTime  @default(now())
+
+  profile        UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("certifications")
+}
+
+model UserLanguage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId   String   @db.Uuid
+  name        String
+  proficiency String   // native | fluent | professional | conversational | basic
+  createdAt   DateTime @default(now())
+
+  profile     UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, name])
+  @@index([profileId])
+  @@map("user_languages")
+}
+
+model PortfolioItem {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  profileId   String   @db.Uuid
+  title       String
+  description String?
+  url         String?
+  imageUrl    String?
+  tags        String[] @default([])
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  profile     UserProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("portfolio_items")
+}
+
+// ─── Resume Domain ────────────────────────────────────────────────────────────
+
+model Resume {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String   @db.Uuid
+  name          String
+  content       Json
+  rawText       String?
+  fileUrl       String?
+  fileType      String?
+  isDefault     Boolean  @default(false)
+  isAtsOptimized Boolean @default(false)
+  atsScore      Int?
+  // embedding     Unsupported("vector(1536)")?  // disabled: pgvector not enabled
+  version       Int      @default(1)
+  parentId      String?  @db.Uuid
+  targetRole    String?
+  targetCompany String?
+  metadata      Json     @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent        Resume?      @relation("ResumeVersions", fields: [parentId], references: [id])
+  versions      Resume[]     @relation("ResumeVersions")
+  applications  Application[]
+
+  @@index([userId])
+  @@index([isDefault])
+  @@map("resumes")
+}
+
+// ─── Jobs Domain ──────────────────────────────────────────────────────────────
+
+model Job {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalId      String?
+  provider        String
+  title           String
+  company         String
+  companyLogo     String?
+  location        String?
+  workMode        WorkMode?
+  employmentType  EmploymentType?
+  experienceLevel ExperienceLevel?
+  salaryMin       Int?
+  salaryMax       Int?
+  salaryCurrency  String?
+  description     String?
+  requirements    String[]       @default([])
+  benefits        String[]       @default([])
+  skills          String[]       @default([])
+  applyUrl        String?
+  sourceUrl       String?
+  postedAt        DateTime?
+  expiresAt       DateTime?
+  isActive        Boolean        @default(true)
+  isRemoteFriendly Boolean?
+  companyCategory String?
+  country         String?
+  // embedding       Unsupported("vector(1536)")?  // disabled: pgvector not enabled
+  metadata        Json           @default("{}")
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  applications    Application[]
+
+  @@unique([provider, externalId])
+  @@index([title])
+  @@index([company])
+  @@index([provider])
+  @@index([postedAt])
+  @@index([isActive])
+  @@map("jobs")
+}
+
+model Application {
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String            @db.Uuid
+  jobId         String?           @db.Uuid
+  resumeId      String?           @db.Uuid
+  status        ApplicationStatus @default(BOOKMARKED)
+  matchScore    Int?
+  appliedAt     DateTime?
+  title         String            // Denormalized for custom/external jobs
+  company       String
+  location      String?
+  salaryMin     Int?
+  salaryMax     Int?
+  jobUrl        String?
+  coverLetter   String?
+  customFields  Json              @default("{}")
+  nextFollowUp  DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job           Job?          @relation(fields: [jobId], references: [id])
+  resume        Resume?       @relation(fields: [resumeId], references: [id])
+  interviews    Interview[]
+  tasks         Task[]
+  notes         Note[]
+  activities    Activity[]
+
+  @@index([userId])
+  @@index([jobId])
+  @@index([status])
+  @@index([appliedAt])
+  @@map("applications")
+}
+
+model Interview {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  applicationId String      @db.Uuid
+  type          String      // phone | technical | behavioral | panel | final
+  scheduledAt   DateTime
+  duration      Int?        // minutes
+  location      String?     // URL or address
+  notes         String?
+  feedback      String?
+  outcome       String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([scheduledAt])
+  @@map("interviews")
+}
+
+// ─── Freelance Domain ─────────────────────────────────────────────────────────
+
+model FreelanceOpportunity {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalId    String?
+  provider      String
+  title         String
+  client        String?
+  budget        String?
+  budgetMin     Int?
+  budgetMax     Int?
+  currency      String?
+  duration      String?
+  skills        String[]       @default([])
+  description   String?
+  sourceUrl     String?
+  postedAt      DateTime?
+  deadline      DateTime?
+  isActive      Boolean        @default(true)
+  // embedding     Unsupported("vector(1536)")?  // disabled: pgvector not enabled
+  metadata      Json           @default("{}")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  proposals     FreelanceProposal[]
+
+  @@unique([provider, externalId])
+  @@index([provider])
+  @@index([isActive])
+  @@map("freelance_opportunities")
+}
+
+model FreelanceProposal {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String              @db.Uuid
+  opportunityId   String?             @db.Uuid
+  status          FreelanceStatus     @default(DISCOVERED)
+  title           String
+  client          String?
+  proposedRate    Int?
+  currency        String?
+  proposalText    String?
+  coverLetter     String?
+  matchScore      Int?
+  submittedAt     DateTime?
+  nextFollowUp    DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunity     FreelanceOpportunity? @relation(fields: [opportunityId], references: [id])
+  tasks           Task[]
+  notes           Note[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("freelance_proposals")
+}
+
+// ─── Business Leads Domain ────────────────────────────────────────────────────
+
+model Lead {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String     @db.Uuid
+  companyName     String
+  website         String?
+  industry        String?
+  location        String?
+  size            String?
+  status          LeadStatus @default(NEW)
+  score           Int?
+  contactName     String?
+  contactEmail    String?
+  contactTitle    String?
+  phone           String?
+  linkedinUrl     String?
+  notes           String?
+  source          String?
+  tags            String[]   @default([])
+  estimatedValue  Int?
+  currency        String?
+  nextFollowUp    DateTime?
+  wonAt           DateTime?
+  lostAt          DateTime?
+  lostReason      String?
+  audit           Json?      // Website audit results
+  seoData         Json?      // SEO summary
+  techStack       Json?      // Detected technologies
+  customFields    Json       @default("{}")
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contacts        CrmContact[]
+  tasks           Task[]
+  leadNotes       Note[]
+  activities      Activity[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([score])
+  @@map("leads")
+}
+
+model CrmContact {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @db.Uuid
+  leadId      String?  @db.Uuid
+  firstName   String
+  lastName    String?
+  email       String?
+  phone       String?
+  title       String?
+  company     String?
+  linkedinUrl String?
+  notes       String?
+  tags        String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead        Lead?    @relation(fields: [leadId], references: [id])
+  tasks        Task[]
+  contactNotes Note[]
+
+  @@index([userId])
+  @@index([leadId])
+  @@map("crm_contacts")
+}
+
+// ─── CRM Shared ───────────────────────────────────────────────────────────────
+
+model Task {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String      @db.Uuid
+  title           String
+  description     String?
+  priority        TaskPriority @default(MEDIUM)
+  status          TaskStatus  @default(TODO)
+  dueDate         DateTime?
+  completedAt     DateTime?
+  applicationId   String?     @db.Uuid
+  proposalId      String?     @db.Uuid
+  leadId          String?     @db.Uuid
+  contactId       String?     @db.Uuid
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application     Application?      @relation(fields: [applicationId], references: [id])
+  proposal        FreelanceProposal? @relation(fields: [proposalId], references: [id])
+  lead            Lead?             @relation(fields: [leadId], references: [id])
+  contact         CrmContact?       @relation(fields: [contactId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([dueDate])
+  @@map("tasks")
+}
+
+model Note {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @db.Uuid
+  content         String
+  applicationId   String?   @db.Uuid
+  proposalId      String?   @db.Uuid
+  leadId          String?   @db.Uuid
+  contactId       String?   @db.Uuid
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application     Application?      @relation(fields: [applicationId], references: [id])
+  proposal        FreelanceProposal? @relation(fields: [proposalId], references: [id])
+  lead            Lead?             @relation(fields: [leadId], references: [id])
+  contact         CrmContact?       @relation(fields: [contactId], references: [id])
+
+  @@index([userId])
+  @@map("notes")
+}
+
+model Activity {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String      @db.Uuid
+  type          String      // status_change | email_sent | call_made | note_added | task_completed
+  description   String
+  metadata      Json        @default("{}")
+  applicationId String?     @db.Uuid
+  leadId        String?     @db.Uuid
+  createdAt     DateTime    @default(now())
+
+  application   Application? @relation(fields: [applicationId], references: [id])
+  lead          Lead?        @relation(fields: [leadId], references: [id])
+
+  @@index([applicationId])
+  @@index([leadId])
+  @@index([userId])
+  @@map("activities")
+}
+
+// ─── AI Domain ────────────────────────────────────────────────────────────────
+
+model AISession {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @db.Uuid
+  agentType   AIAgentType
+  title       String?
+  messages    Json        @default("[]")
+  context     Json        @default("{}")
+  model       String?
+  tokenUsed   Int         @default(0)
+  costUsd     Float       @default(0)
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([agentType])
+  @@index([isActive])
+  @@map("ai_sessions")
+}
+
+model AIMemory {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String      @db.Uuid
+  key         String
+  content     String
+  // embedding   Unsupported("vector(1536)")?  // disabled: pgvector not enabled
+  importance  Int         @default(5) // 1-10
+  agentType   AIAgentType?
+  expiresAt   DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId])
+  @@index([agentType])
+  @@map("ai_memories")
+}
+
+model PromptTemplate {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdBy   String?     @db.Uuid
+  name        String
+  description String?
+  agentType   AIAgentType?
+  category    String?
+  content     String
+  variables   String[]    @default([])
+  isSystem    Boolean     @default(false)
+  isActive    Boolean     @default(true)
+  version     Int         @default(1)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  creator     User?       @relation(fields: [createdBy], references: [id])
+
+  @@index([agentType])
+  @@index([isActive])
+  @@map("prompt_templates")
+}
+
+// ─── Admin & System Domain ────────────────────────────────────────────────────
+
+model FeatureFlag {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique
+  name        String
+  description String?
+  isEnabled   Boolean  @default(false)
+  rolloutPct  Int      @default(100)
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  userFlags   UserFeatureFlag[]
+
+  @@map("feature_flags")
+}
+
+model UserFeatureFlag {
+  userId    String      @db.Uuid
+  flagId    String      @db.Uuid
+  isEnabled Boolean     @default(true)
+  createdAt DateTime    @default(now())
+
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  flag      FeatureFlag @relation(fields: [flagId], references: [id], onDelete: Cascade)
+
+  @@id([userId, flagId])
+  @@map("user_feature_flags")
+}
+
+model Notification {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  type      String
+  title     String
+  body      String?
+  data      Json     @default("{}")
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([readAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String?     @db.Uuid
+  action     AuditAction
+  resource   String
+  resourceId String?
+  before     Json?
+  after      Json?
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json        @default("{}")
+  createdAt  DateTime    @default(now())
+
+  user       User?       @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model SystemConfig {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key       String   @unique
+  value     Json
+  isSecret  Boolean  @default(false)
+  category  String   @default("general")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+  @@map("system_config")
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?  @db.Uuid
+  event     String
+  properties Json   @default("{}")
+  sessionId String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([event])
+  @@index([createdAt])
+  @@map("analytics_events")
+}
+
+// ─── Integration Keys (Firecrawl, Serper, etc.) ──────────────────────────────
+
+model Integration {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  provider  String
+  keyEnc    String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("integrations")
+}
+
+// ─── Company Database ────────────────────────────────────────────────────────
+
+model Company {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  category    String
+  country     String?
+  industry    String?
+  website     String?
+  careersUrl  String?
+  rank        Int?
+  employees   String?
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([name, category])
+  @@index([category])
+  @@index([country])
+  @@map("companies")
+}

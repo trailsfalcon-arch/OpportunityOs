@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Env / secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Build output
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Prisma
+backend/prisma/*.db
+
+# Uploads (local storage)
+backend/uploads/
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+Thumbs.db
+
+# Test / coverage
+coverage/
+
+# Mobile (future — Expo)
+mobile/.expo/
+
+# Claude Code
+.claude/

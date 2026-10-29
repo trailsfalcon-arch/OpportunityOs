@@ -1,0 +1,155 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Refined Modern Light Mode: Clean Slate & Subtle Warmth */
+    --background: 210 40% 98%;           /* #f8fafc */
+    --foreground: 222 47% 11%;           /* #0f172a */
+    --card: 0 0% 100%;                  /* #ffffff */
+    --card-foreground: 222 47% 11%;      /* #0f172a */
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    /* Brand Primary: Electric Indigo */
+    --primary: 238 84% 59%;              /* #6366f1 */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 214 32% 91%;            /* #e2e8f0 */
+    --secondary-foreground: 222 47% 11%;
+
+    --muted: 210 40% 96.1%;              /* #f1f5f9 */
+    --muted-foreground: 215 16% 47%;     /* #64748b */
+
+    --accent: 238 84% 96%;               /* #eef2ff */
+    --accent-foreground: 238 84% 45%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214 32% 91%;               /* #e2e8f0 */
+    --input: 214 32% 91%;
+    --ring: 238 84% 59%;
+    --radius: 0.75rem;
+
+    /* Extended Palette Tokens */
+    --success: 158 64% 45%;              /* #10b981 */
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 50%;               /* #f59e0b */
+    --warning-foreground: 0 0% 100%;
+    --info: 199 89% 48%;                 /* #0ea5e9 */
+    --info-foreground: 0 0% 100%;
+
+    /* Charts */
+    --chart-1: 238 84% 59%;
+    --chart-2: 158 64% 45%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 280 65% 60%;
+    --chart-5: 199 89% 48%;
+
+    /* Sidebar Light Mode (Soft cohesive slate) */
+    --sidebar-background: 210 40% 96.5%; /* #f1f5f9 */
+    --sidebar-foreground: 222 47% 20%;   /* #1e293b */
+    --sidebar-muted: 215 16% 55%;
+    --sidebar-accent: 238 84% 59%;
+    --sidebar-border: 214 32% 88%;
+  }
+
+  .dark {
+    /* Refined Modern Dark Mode: Obsidian & Deep Slate-950 */
+    --background: 224 71% 4%;            /* #0b0f19 */
+    --foreground: 210 40% 98%;           /* #f8fafc */
+    --card: 224 45% 8%;                  /* #101626 */
+    --card-foreground: 210 40% 98%;      /* #f8fafc */
+    --popover: 224 45% 8%;
+    --popover-foreground: 210 40% 98%;
+
+    /* Brand Primary: Vibrant Luminous Indigo */
+    --primary: 238 84% 67%;              /* #818cf8 */
+    --primary-foreground: 224 71% 4%;
+
+    --secondary: 224 35% 15%;            /* #1a2234 */
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 224 35% 12%;                /* #131b2e */
+    --muted-foreground: 217 19% 65%;     /* #94a3b8 */
+
+    --accent: 238 75% 18%;               /* #1e1b4b */
+    --accent-foreground: 238 84% 80%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 224 35% 16%;               /* #1f293d */
+    --input: 224 35% 16%;
+    --ring: 238 84% 67%;
+
+    /* Extended Palette Tokens Dark */
+    --success: 158 64% 52%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 56%;
+    --warning-foreground: 0 0% 100%;
+    --info: 199 89% 56%;
+    --info-foreground: 0 0% 100%;
+
+    /* Charts Dark */
+    --chart-1: 238 84% 67%;
+    --chart-2: 158 64% 52%;
+    --chart-3: 38 92% 56%;
+    --chart-4: 280 65% 68%;
+    --chart-5: 199 89% 56%;
+
+    /* Sidebar Dark Mode */
+    --sidebar-background: 224 60% 6%;    /* #0d121f */
+    --sidebar-foreground: 217 19% 80%;
+    --sidebar-muted: 217 19% 50%;
+    --sidebar-accent: 238 84% 67%;
+    --sidebar-border: 224 35% 14%;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/20 selection:text-primary;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  
+  /* Smooth, modern scrollbars */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { @apply bg-transparent; }
+  ::-webkit-scrollbar-thumb { @apply bg-border/80 rounded-full hover:bg-muted-foreground/40 transition-colors; }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  
+  /* Modern Glassmorphism & Elevation */
+  .glass-card {
+    @apply bg-card/85 backdrop-blur-md border border-border/80 shadow-sm transition-all duration-200;
+  }
+  
+  .glass-panel {
+    @apply bg-background/80 backdrop-blur-md border-b border-border/60;
+  }
+
+  .glow-primary {
+    box-shadow: 0 0 25px -5px hsl(var(--primary) / 0.25);
+  }
+
+  .glow-emerald {
+    box-shadow: 0 0 25px -5px hsl(var(--success) / 0.25);
+  }
+
+  /* Shimmer animation */
+  .skeleton {
+    @apply relative overflow-hidden bg-muted/60 rounded-md;
+  }
+  .skeleton::after {
+    @apply absolute inset-0;
+    content: '';
+    background: linear-gradient(90deg, transparent, hsl(var(--border) / 0.6), transparent);
+    animation: shimmer 1.5s infinite;
+  }
+}
